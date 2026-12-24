@@ -34,31 +34,22 @@ class UnicodeString extends AbstractUnicodeString
 {
     public function __construct(string $string = '')
     {
-        if ('' === $string || normalizer_is_normalized($this->string = $string)) {
-            return;
-        }
+        $this->string = normalizer_is_normalized($string) ? $string : normalizer_normalize($string);
 
-        if (false === $string = normalizer_normalize($string)) {
+        if (false === $this->string) {
             throw new InvalidArgumentException('Invalid UTF-8 string.');
         }
-
-        $this->string = $string;
     }
 
-    public function append(string ...$suffix): static
+    public function append(string ...$suffix): AbstractString
     {
         $str = clone $this;
         $str->string = $this->string.(1 >= \count($suffix) ? ($suffix[0] ?? '') : implode('', $suffix));
+        normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
 
-        if (normalizer_is_normalized($str->string)) {
-            return $str;
-        }
-
-        if (false === $string = normalizer_normalize($str->string)) {
+        if (false === $str->string) {
             throw new InvalidArgumentException('Invalid UTF-8 string.');
         }
-
-        $str->string = $string;
 
         return $str;
     }
@@ -71,10 +62,6 @@ class UnicodeString extends AbstractUnicodeString
 
         if ('' === $this->string) {
             return [];
-        }
-
-        if (\strlen($this->string) <= $length) {
-            return [clone $this];
         }
 
         $rx = '/(';
@@ -95,12 +82,14 @@ class UnicodeString extends AbstractUnicodeString
         return $chunks;
     }
 
-    public function endsWith(string|iterable|AbstractString $suffix): bool
+    public function endsWith($suffix): bool
     {
         if ($suffix instanceof AbstractString) {
             $suffix = $suffix->string;
-        } elseif (!\is_string($suffix)) {
+        } elseif (\is_array($suffix) || $suffix instanceof \Traversable) {
             return parent::endsWith($suffix);
+        } else {
+            $suffix = (string) $suffix;
         }
 
         $form = null === $this->ignoreCase ? \Normalizer::NFD : \Normalizer::NFC;
@@ -110,23 +99,21 @@ class UnicodeString extends AbstractUnicodeString
             return false;
         }
 
-        if (false === $grapheme = grapheme_extract($this->string, \strlen($suffix), \GRAPHEME_EXTR_MAXBYTES, \strlen($this->string) - \strlen($suffix))) {
-            $grapheme = '';
-        }
-
         if ($this->ignoreCase) {
-            return 0 === mb_stripos($grapheme, $suffix, 0, 'UTF-8');
+            return 0 === mb_stripos(grapheme_extract($this->string, \strlen($suffix), \GRAPHEME_EXTR_MAXBYTES, \strlen($this->string) - \strlen($suffix)), $suffix, 0, 'UTF-8');
         }
 
-        return $suffix === $grapheme;
+        return $suffix === grapheme_extract($this->string, \strlen($suffix), \GRAPHEME_EXTR_MAXBYTES, \strlen($this->string) - \strlen($suffix));
     }
 
-    public function equalsTo(string|iterable|AbstractString $string): bool
+    public function equalsTo($string): bool
     {
         if ($string instanceof AbstractString) {
             $string = $string->string;
-        } elseif (!\is_string($string)) {
+        } elseif (\is_array($string) || $string instanceof \Traversable) {
             return parent::equalsTo($string);
+        } else {
+            $string = (string) $string;
         }
 
         $form = null === $this->ignoreCase ? \Normalizer::NFD : \Normalizer::NFC;
@@ -139,12 +126,14 @@ class UnicodeString extends AbstractUnicodeString
         return $string === $this->string;
     }
 
-    public function indexOf(string|iterable|AbstractString $needle, int $offset = 0): ?int
+    public function indexOf($needle, int $offset = 0): ?int
     {
         if ($needle instanceof AbstractString) {
             $needle = $needle->string;
-        } elseif (!\is_string($needle)) {
+        } elseif (\is_array($needle) || $needle instanceof \Traversable) {
             return parent::indexOf($needle, $offset);
+        } else {
+            $needle = (string) $needle;
         }
 
         $form = null === $this->ignoreCase ? \Normalizer::NFD : \Normalizer::NFC;
@@ -156,19 +145,21 @@ class UnicodeString extends AbstractUnicodeString
 
         try {
             $i = $this->ignoreCase ? grapheme_stripos($this->string, $needle, $offset) : grapheme_strpos($this->string, $needle, $offset);
-        } catch (\ValueError) {
+        } catch (\ValueError $e) {
             return null;
         }
 
         return false === $i ? null : $i;
     }
 
-    public function indexOfLast(string|iterable|AbstractString $needle, int $offset = 0): ?int
+    public function indexOfLast($needle, int $offset = 0): ?int
     {
         if ($needle instanceof AbstractString) {
             $needle = $needle->string;
-        } elseif (!\is_string($needle)) {
+        } elseif (\is_array($needle) || $needle instanceof \Traversable) {
             return parent::indexOfLast($needle, $offset);
+        } else {
+            $needle = (string) $needle;
         }
 
         $form = null === $this->ignoreCase ? \Normalizer::NFD : \Normalizer::NFC;
@@ -183,21 +174,17 @@ class UnicodeString extends AbstractUnicodeString
         if (0 > $offset) {
             // workaround https://bugs.php.net/74264
             if (0 > $offset += grapheme_strlen($needle)) {
-                $string = grapheme_substr($string, 0, max(-2147483648, $offset));
+                $string = grapheme_substr($string, 0, $offset);
             }
             $offset = 0;
         }
 
-        try {
-            $i = $this->ignoreCase ? grapheme_strripos($string, $needle, $offset) : grapheme_strrpos($string, $needle, $offset);
-        } catch (\ValueError) {
-            return null;
-        }
+        $i = $this->ignoreCase ? grapheme_strripos($string, $needle, $offset) : grapheme_strrpos($string, $needle, $offset);
 
         return false === $i ? null : $i;
     }
 
-    public function join(array $strings, ?string $lastGlue = null): static
+    public function join(array $strings, ?string $lastGlue = null): AbstractString
     {
         $str = parent::join($strings, $lastGlue);
         normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
@@ -210,7 +197,10 @@ class UnicodeString extends AbstractUnicodeString
         return grapheme_strlen($this->string);
     }
 
-    public function normalize(int $form = self::NFC): static
+    /**
+     * @return static
+     */
+    public function normalize(int $form = self::NFC): parent
     {
         $str = clone $this;
 
@@ -226,58 +216,47 @@ class UnicodeString extends AbstractUnicodeString
         return $str;
     }
 
-    public function prepend(string ...$prefix): static
+    public function prepend(string ...$prefix): AbstractString
     {
         $str = clone $this;
         $str->string = (1 >= \count($prefix) ? ($prefix[0] ?? '') : implode('', $prefix)).$this->string;
+        normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
 
-        if (normalizer_is_normalized($str->string)) {
-            return $str;
-        }
-
-        if (false === $string = normalizer_normalize($str->string)) {
+        if (false === $str->string) {
             throw new InvalidArgumentException('Invalid UTF-8 string.');
         }
-
-        $str->string = $string;
 
         return $str;
     }
 
-    public function replace(string $from, string $to): static
+    public function replace(string $from, string $to): AbstractString
     {
         $str = clone $this;
         normalizer_is_normalized($from) ?: $from = normalizer_normalize($from);
 
         if ('' !== $from && false !== $from) {
-            $tail = $str->string;
+            $string = $str->string;
             $result = '';
+            $offset = 0;
+            $nonAsciiEnd = self::getNonAsciiEnd($string);
 
-            while ('' !== $tail && false !== $i = $this->search($tail, $from, $length)) {
-                $result .= substr($tail, 0, $i).$to;
-                $tail = substr($tail, $i + $length);
+            while (isset($string[$offset]) && false !== $i = $this->searchFrom($string, $from, $offset, $nonAsciiEnd)) {
+                $result .= substr($string, $offset, $i - $offset).$to;
+                $offset = $i + \strlen($from);
             }
 
-            $str->string = $result.$tail;
+            $str->string = $result.substr($string, $offset);
+            normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
 
-            if (normalizer_is_normalized($str->string)) {
-                return $str;
-            }
-
-            if (false === $string = normalizer_normalize($str->string)) {
+            if (false === $str->string) {
                 throw new InvalidArgumentException('Invalid UTF-8 string.');
             }
-
-            $str->string = $string;
         }
 
         return $str;
     }
 
-    /**
-     * @param-immediately-invoked-callable $to
-     */
-    public function replaceMatches(string $fromRegexp, string|callable $to): static
+    public function replaceMatches(string $fromRegexp, $to): AbstractString
     {
         $str = parent::replaceMatches($fromRegexp, $to);
         normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
@@ -285,42 +264,40 @@ class UnicodeString extends AbstractUnicodeString
         return $str;
     }
 
-    public function slice(int $start = 0, ?int $length = null): static
+    public function slice(int $start = 0, ?int $length = null): AbstractString
     {
         $str = clone $this;
 
-        // grapheme_substr() accepts only 32-bit offsets and lengths
-        $start = max(-2147483648, min($start, 2147483647));
-        $length = max(-2147483648, min($length ?? 2147483647, 2147483647));
-        $str->string = (string) grapheme_substr($this->string, $start, $length);
+        if (\PHP_VERSION_ID < 80000 && 0 > $start && grapheme_strlen($this->string) < -$start) {
+            $start = 0;
+        }
+        $str->string = (string) grapheme_substr($this->string, $start, $length ?? 2147483647);
 
         return $str;
     }
 
-    public function splice(string $replacement, int $start = 0, ?int $length = null): static
+    public function splice(string $replacement, int $start = 0, ?int $length = null): AbstractString
     {
         $str = clone $this;
 
-        $start = $start ? \strlen(grapheme_substr($this->string, 0, max(-2147483648, min($start, 2147483647)))) : 0;
-        $length = $length ? \strlen(grapheme_substr(substr($this->string, $start), 0, max(-2147483648, min($length, 2147483647)))) : $length;
-        $str->string = substr_replace($this->string, $replacement, $start, $length ?? 2147483647);
-
-        if (normalizer_is_normalized($str->string)) {
-            return $str;
+        if (\PHP_VERSION_ID < 80000 && 0 > $start && grapheme_strlen($this->string) < -$start) {
+            $start = 0;
         }
+        $start = $start ? \strlen(grapheme_substr($this->string, 0, $start)) : 0;
+        $length = $length ? \strlen(grapheme_substr($this->string, $start, $length ?? 2147483647)) : $length;
+        $str->string = substr_replace($this->string, $replacement, $start, $length ?? 2147483647);
+        normalizer_is_normalized($str->string) ?: $str->string = normalizer_normalize($str->string);
 
-        if (false === $string = normalizer_normalize($str->string)) {
+        if (false === $str->string) {
             throw new InvalidArgumentException('Invalid UTF-8 string.');
         }
-
-        $str->string = $string;
 
         return $str;
     }
 
     public function split(string $delimiter, ?int $limit = null, ?int $flags = null): array
     {
-        if (1 > $limit ??= 2147483647) {
+        if (1 > $limit = $limit ?? 2147483647) {
             throw new InvalidArgumentException('Split limit must be a positive integer.');
         }
 
@@ -339,28 +316,31 @@ class UnicodeString extends AbstractUnicodeString
         }
 
         $str = clone $this;
-        $tail = $this->string;
+        $offset = 0;
         $chunks = [];
+        $nonAsciiEnd = self::getNonAsciiEnd($this->string);
 
-        while (1 < $limit && false !== $i = $this->search($tail, $delimiter, $length)) {
-            $str->string = substr($tail, 0, $i);
+        while (1 < $limit && false !== $i = $this->searchFrom($this->string, $delimiter, $offset, $nonAsciiEnd)) {
+            $str->string = substr($this->string, $offset, $i - $offset);
             $chunks[] = clone $str;
-            $tail = substr($tail, $i + $length);
+            $offset = $i + \strlen($delimiter);
             --$limit;
         }
 
-        $str->string = $tail;
+        $str->string = substr($this->string, $offset);
         $chunks[] = clone $str;
 
         return $chunks;
     }
 
-    public function startsWith(string|iterable|AbstractString $prefix): bool
+    public function startsWith($prefix): bool
     {
         if ($prefix instanceof AbstractString) {
             $prefix = $prefix->string;
-        } elseif (!\is_string($prefix)) {
+        } elseif (\is_array($prefix) || $prefix instanceof \Traversable) {
             return parent::startsWith($prefix);
+        } else {
+            $prefix = (string) $prefix;
         }
 
         $form = null === $this->ignoreCase ? \Normalizer::NFD : \Normalizer::NFC;
@@ -370,63 +350,15 @@ class UnicodeString extends AbstractUnicodeString
             return false;
         }
 
-        if (false === $grapheme = grapheme_extract($this->string, \strlen($prefix), \GRAPHEME_EXTR_MAXBYTES)) {
-            $grapheme = '';
-        }
-
         if ($this->ignoreCase) {
-            return 0 === mb_stripos($grapheme, $prefix, 0, 'UTF-8');
+            return 0 === mb_stripos(grapheme_extract($this->string, \strlen($prefix), \GRAPHEME_EXTR_MAXBYTES), $prefix, 0, 'UTF-8');
         }
 
-        return $prefix === $grapheme;
+        return $prefix === grapheme_extract($this->string, \strlen($prefix), \GRAPHEME_EXTR_MAXBYTES);
     }
 
-    public function trimPrefix($prefix): static
+    public function __wakeup()
     {
-        if (\is_array($prefix) || $prefix instanceof \Traversable) {
-            return parent::trimPrefix($prefix);
-        }
-
-        if ($prefix instanceof AbstractString) {
-            $prefix = $prefix->string;
-        } else {
-            $prefix = (string) $prefix;
-        }
-
-        if (!normalizer_is_normalized($prefix, \Normalizer::NFC)) {
-            $prefix = normalizer_normalize($prefix, \Normalizer::NFC);
-        }
-
-        return parent::trimPrefix($prefix);
-    }
-
-    public function trimSuffix($suffix): static
-    {
-        if (\is_array($suffix) || $suffix instanceof \Traversable) {
-            return parent::trimSuffix($suffix);
-        }
-
-        if ($suffix instanceof AbstractString) {
-            $suffix = $suffix->string;
-        } else {
-            $suffix = (string) $suffix;
-        }
-
-        if (!normalizer_is_normalized($suffix, \Normalizer::NFC)) {
-            $suffix = normalizer_normalize($suffix, \Normalizer::NFC);
-        }
-
-        return parent::trimSuffix($suffix);
-    }
-
-    public function __unserialize(array $data): void
-    {
-        if (($data['string'] ?? null) instanceof \Stringable || ($data["\0*\0string"] ?? null) instanceof \Stringable) {
-            throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
-        }
-
-        $this->string = $data['string'] ?? $data["\0*\0string"];
-
         if (!\is_string($this->string)) {
             throw new \BadMethodCallException('Cannot unserialize '.__CLASS__);
         }
@@ -444,47 +376,59 @@ class UnicodeString extends AbstractUnicodeString
     }
 
     /**
-     * Returns the byte offset of the first occurrence of $needle in $haystack and sets $length to its length in bytes.
+     * Returns the byte offset of the first occurrence of $needle in $haystack, starting at byte $offset.
+     *
+     * @return int|false
      */
-    private function search(string $haystack, string $needle, ?int &$length = null): int|false
+    private function searchFrom(string $haystack, string $needle, int $offset, int $nonAsciiEnd)
     {
-        if (false === $i = $this->ignoreCase ? grapheme_stripos($haystack, $needle) : grapheme_strpos($haystack, $needle)) {
-            return false;
-        }
+        $indexOf = $this->ignoreCase ? 'grapheme_stripos' : 'grapheme_strpos';
 
-        $offset = \strlen(grapheme_substr($haystack, 0, $i));
-        $length = \strlen($needle);
-        $match = substr($haystack, $offset, $length);
-
-        // On non-ASCII strings, grapheme_strpos() ignores characters like U+200B.
-        // Its match can then differ from $needle, or start after the first characters of $needle.
-        // Without ext-intl, a match that starts inside a grapheme is reported at the next grapheme.
-        if (!$this->ignoreCase) {
-            if ($needle === $match) {
-                return $offset;
+        // Searching in all that's left of $haystack costs a pass over it for each match.
+        // Search in a window instead, and double it until the match ends in its first half,
+        // since grapheme_strpos() looks at the chars that follow a match before accepting it.
+        for ($size = 256 + 2 * \strlen($needle); $offset + $size < \strlen($haystack); $size *= 2) {
+            for ($end = $offset + $size; 0x80 === (0xC0 & \ord($haystack[$end])); --$end) {
+                // Don't cut a UTF-8 char
             }
 
-            $previous = $i ? \strlen(grapheme_substr($haystack, 0, $i - 1)) : 0;
+            $window = substr($haystack, $offset, $end - $offset);
 
-            return strpos($haystack, $needle, max(0, min($offset + 1 - $length, $previous + 1)));
+            // On an ASCII string, grapheme_strpos() compares bytes and doesn't skip chars like U+0001.
+            // Keep the window non-ASCII when the rest of $haystack is, so that both find the same matches.
+            if ($offset < $nonAsciiEnd) {
+                $window .= "\u{FFFD}";
+            }
+
+            if (false !== $i = $indexOf($window, $needle)) {
+                $i = \strlen(grapheme_substr($window, 0, $i));
+
+                if (2 * ($i + \strlen($needle)) <= $end - $offset) {
+                    return $offset + $i;
+                }
+            }
         }
 
-        if (0 === strcasecmp($needle, $match) || (preg_match('//u', $match) && (
-            mb_convert_case($needle, \MB_CASE_FOLD_SIMPLE, 'UTF-8') === mb_convert_case($match, \MB_CASE_FOLD_SIMPLE, 'UTF-8')
-            || (0 === grapheme_stripos($needle, $match) && 0 === grapheme_stripos($match, $needle))
-        ))) {
-            return $offset;
-        }
+        $haystack = substr($haystack, $offset);
 
-        $previous = $i ? mb_strlen(grapheme_substr($haystack, 0, $i - 1), 'UTF-8') : 0;
-        $i = mb_strlen(substr($haystack, 0, $offset), 'UTF-8');
-
-        if (false === $i = mb_stripos($haystack, $needle, max(0, min($i + 1 - mb_strlen($needle, 'UTF-8'), $previous + 1)), 'UTF-8')) {
+        if (false === $i = $indexOf($haystack, $needle)) {
             return false;
         }
 
-        $length = \strlen(mb_substr($haystack, $i, mb_strlen($needle, 'UTF-8'), 'UTF-8'));
+        return $offset + \strlen(grapheme_substr($haystack, 0, $i));
+    }
 
-        return \strlen(mb_substr($haystack, 0, $i, 'UTF-8'));
+    /**
+     * Returns the offset after the last char that makes grapheme_strpos() treat $string as non-ASCII.
+     */
+    private static function getNonAsciiEnd(string $string): int
+    {
+        $end = \strlen(rtrim($string, "\x00..\x7F"));
+
+        if (false !== $i = strrpos($string, "\r\n", $end)) {
+            $end = $i + 1;
+        }
+
+        return $end;
     }
 }

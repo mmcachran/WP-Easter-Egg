@@ -1,0 +1,17 @@
+{
+  "name": "wp-easter-egg",
+  "version": "4.0.0",
+  "private": true,
+  "description": "Add Easter Eggs to your WordPress site using the Konami code or a custom key sequence.",
+  "license": "MIT",
+  "scripts": {
+    "test": "jest",
+    "test:coverage": "jest --coverage",
+    "test:e2e": "cypress run"
+  },
+  "devDependencies": {
+    "cypress": "14.5.4",
+    "jest": "30.5.2",
+    "jest-environment-jsdom": "30.5.2"
+  }
+}

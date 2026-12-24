@@ -1,6 +1,15 @@
 Changelog
 ==========
 
+#### 1.18.4
+* Fixed bug where async generator methods and generator function values in object literals were rendered with the generator star in the wrong position
+
+#### 1.18.3
+* Removed usage of deprecated function spl_object_hash on PHP 8.6
+
+#### 1.18.2
+* Fixed bug where BigInts in hexadecimal, octal and binary forms were rendered with an invalid suffix
+
 #### 1.18.1
 * Fixed bug where rendering a "using" or "using await" declaration inside a switch case not always wrap it into brackets
 

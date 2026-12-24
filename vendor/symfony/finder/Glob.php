@@ -37,17 +37,15 @@ class Glob
 {
     /**
      * Returns a regexp which is the equivalent of the glob pattern.
+     *
+     * @return string
      */
-    public static function toRegex(string $glob, bool $strictLeadingDot = true, bool $strictWildcardSlash = true, string $delimiter = '#'): string
+    public static function toRegex(string $glob, bool $strictLeadingDot = true, bool $strictWildcardSlash = true, string $delimiter = '#')
     {
         $firstByte = true;
         $escaping = false;
-        $curlies = [];
-        $bracketScanEnd = 0;
+        $inCurlies = 0;
         $regex = '';
-        if ($unanchored = str_starts_with($glob, '**/')) {
-            $glob = '/'.$glob;
-        }
         $sizeGlob = \strlen($glob);
         for ($i = 0; $i < $sizeGlob; ++$i) {
             $car = $glob[$i];
@@ -77,29 +75,21 @@ class Glob
 
             if ($delimiter === $car || '.' === $car || '(' === $car || ')' === $car || '|' === $car || '+' === $car || '^' === $car || '$' === $car) {
                 $regex .= "\\$car";
-            } elseif ('[' === $car && !$escaping) {
-                $regex .= self::bracketExpressionToRegex($glob, $i, $delimiter, $bracketScanEnd);
             } elseif ('*' === $car) {
-                if ($escaping || $strictWildcardSlash || !str_ends_with($regex, '.*')) {
-                    // ".*.*" matches the same as ".*" but backtracks quadratically
-                    $regex .= $escaping ? '\\*' : ($strictWildcardSlash ? '[^/]*' : '.*');
-                }
+                $regex .= $escaping ? '\\*' : ($strictWildcardSlash ? '[^/]*' : '.*');
             } elseif ('?' === $car) {
                 $regex .= $escaping ? '\\?' : ($strictWildcardSlash ? '[^/]' : '.');
             } elseif ('{' === $car) {
-                if (!$escaping) {
-                    $curlies[] = [\strlen($regex)];
-                }
                 $regex .= $escaping ? '\\{' : '(';
-            } elseif ('}' === $car && $curlies) {
+                if (!$escaping) {
+                    ++$inCurlies;
+                }
+            } elseif ('}' === $car && $inCurlies) {
                 $regex .= $escaping ? '}' : ')';
                 if (!$escaping) {
-                    array_pop($curlies);
+                    --$inCurlies;
                 }
-            } elseif (',' === $car && $curlies) {
-                if (!$escaping) {
-                    $curlies[\count($curlies) - 1][] = \strlen($regex);
-                }
+            } elseif (',' === $car && $inCurlies) {
                 $regex .= $escaping ? ',' : '|';
             } elseif ('\\' === $car) {
                 if ($escaping) {
@@ -110,74 +100,12 @@ class Glob
                 }
 
                 continue;
-            } elseif ($escaping && ('[' === $car || ']' === $car)) {
-                $regex .= '\\'.$car;
             } else {
                 $regex .= $car;
             }
             $escaping = false;
         }
 
-        // A "{" that no "}" closes is a literal character, and so are the "," it contains
-        $prefix = '';
-        $start = 0;
-        foreach (array_merge(...$curlies) as $offset) {
-            $prefix .= substr($regex, $start, $offset - $start).('(' === $regex[$offset] ? '\\{' : ',');
-            $start = $offset + 1;
-        }
-        $regex = $prefix.substr($regex, $start);
-
-        if ($unanchored) {
-            $regex = substr_replace($regex, '?', 1 + ('/' === $delimiter) + ($strictLeadingDot ? \strlen('(?=[^\.])') : 0), 0);
-        }
-
         return $delimiter.'^'.$regex.'$'.$delimiter;
-    }
-
-    /**
-     * Returns "\[" when no "]" closes the "[" at position $i, or when a "/" comes before the closing "]".
-     *
-     * $scanEnd is where the last scan stopped without finding a "]": every "[" before that position gets the same result.
-     */
-    private static function bracketExpressionToRegex(string $glob, int &$i, string $delimiter, int &$scanEnd): string
-    {
-        $sizeGlob = \strlen($glob);
-
-        if ($i < $scanEnd) {
-            return '\\[';
-        }
-
-        $class = '[';
-
-        for ($j = $i + 1; $j < $sizeGlob; ++$j) {
-            $car = $glob[$j];
-
-            if (']' === $car && $j > $i + 1) {
-                $i = $j;
-
-                return $class.']';
-            }
-
-            if ('/' === $car || ('\\' === $car && '/' === ($glob[$j + 1] ?? ''))) {
-                break;
-            }
-
-            if ('[' === $car && preg_match('/\[:[a-z]++:\]/A', $glob, $m, 0, $j)) {
-                $class .= $m[0];
-                $j += \strlen($m[0]) - 1;
-            } elseif ('\\' === $car) {
-                if (!isset($glob[++$j])) {
-                    break;
-                }
-                $class .= preg_quote($glob[$j], $delimiter);
-            } elseif ($delimiter === $car || str_contains('.()|+^$', $car)) {
-                $class .= '\\'.$car;
-            } else {
-                $class .= $car;
-            }
-        }
-        $scanEnd = $j;
-
-        return '\\[';
     }
 }

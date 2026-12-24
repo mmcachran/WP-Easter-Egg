@@ -12,17 +12,15 @@
 namespace Symfony\Contracts\Service\Test;
 
 use PHPUnit\Framework\TestCase;
-use Psr\Container\ContainerExceptionInterface;
 use Psr\Container\ContainerInterface;
-use Psr\Container\NotFoundExceptionInterface;
 use Symfony\Contracts\Service\ServiceLocatorTrait;
 
 abstract class ServiceLocatorTestCase extends TestCase
 {
     /**
-     * @param array<string, callable> $factories
+     * @return ContainerInterface
      */
-    protected function getServiceLocator(array $factories): ContainerInterface
+    protected function getServiceLocator(array $factories)
     {
         return new class($factories) implements ContainerInterface {
             use ServiceLocatorTrait;
@@ -32,9 +30,9 @@ abstract class ServiceLocatorTestCase extends TestCase
     public function testHas()
     {
         $locator = $this->getServiceLocator([
-            'foo' => static fn () => 'bar',
-            'bar' => static fn () => 'baz',
-            static fn () => 'dummy',
+            'foo' => function () { return 'bar'; },
+            'bar' => function () { return 'baz'; },
+            function () { return 'dummy'; },
         ]);
 
         $this->assertTrue($locator->has('foo'));
@@ -45,8 +43,8 @@ abstract class ServiceLocatorTestCase extends TestCase
     public function testGet()
     {
         $locator = $this->getServiceLocator([
-            'foo' => static fn () => 'bar',
-            'bar' => static fn () => 'baz',
+            'foo' => function () { return 'bar'; },
+            'bar' => function () { return 'baz'; },
         ]);
 
         $this->assertSame('bar', $locator->get('foo'));
@@ -57,7 +55,7 @@ abstract class ServiceLocatorTestCase extends TestCase
     {
         $i = 0;
         $locator = $this->getServiceLocator([
-            'foo' => static function () use (&$i) {
+            'foo' => function () use (&$i) {
                 ++$i;
 
                 return 'bar';
@@ -71,26 +69,26 @@ abstract class ServiceLocatorTestCase extends TestCase
 
     public function testThrowsOnUndefinedInternalService()
     {
+        if (!$this->getExpectedException()) {
+            $this->expectException(\Psr\Container\NotFoundExceptionInterface::class);
+            $this->expectExceptionMessage('The service "foo" has a dependency on a non-existent service "bar". This locator only knows about the "foo" service.');
+        }
         $locator = $this->getServiceLocator([
-            'foo' => static function () use (&$locator) { return $locator->get('bar'); },
+            'foo' => function () use (&$locator) { return $locator->get('bar'); },
         ]);
-
-        $this->expectException(NotFoundExceptionInterface::class);
-        $this->expectExceptionMessage('The service "foo" has a dependency on a non-existent service "bar". This locator only knows about the "foo" service.');
 
         $locator->get('foo');
     }
 
     public function testThrowsOnCircularReference()
     {
-        $locator = $this->getServiceLocator([
-            'foo' => static function () use (&$locator) { return $locator->get('bar'); },
-            'bar' => static function () use (&$locator) { return $locator->get('baz'); },
-            'baz' => static function () use (&$locator) { return $locator->get('bar'); },
-        ]);
-
-        $this->expectException(ContainerExceptionInterface::class);
+        $this->expectException(\Psr\Container\ContainerExceptionInterface::class);
         $this->expectExceptionMessage('Circular reference detected for service "bar", path: "bar -> baz -> bar".');
+        $locator = $this->getServiceLocator([
+            'foo' => function () use (&$locator) { return $locator->get('bar'); },
+            'bar' => function () use (&$locator) { return $locator->get('baz'); },
+            'baz' => function () use (&$locator) { return $locator->get('bar'); },
+        ]);
 
         $locator->get('foo');
     }

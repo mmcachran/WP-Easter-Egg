@@ -39,6 +39,12 @@ class Spyc {
   const REMPTY = "\0\0\0\0\0";
 
   /**
+   * Maximum total number of nodes that alias references may expand to within
+   * a single YAML document, guarding against exponential alias expansion.
+   */
+  private const MAX_ALIAS_EXPANSION_NODES = 100000;
+
+  /**
    * Setting this to true will force YAMLDump to enclose any string value in
    * quotes.  False by default.
    *
@@ -47,7 +53,7 @@ class Spyc {
   public $setting_dump_force_quotes = false;
 
   /**
-   * Setting this to true will forse YAMLLoad to use syck_load function when
+   * Setting this to true will force YAMLLoad to use syck_load function when
    * possible. False by default.
    * @var bool
    */
@@ -55,35 +61,42 @@ class Spyc {
 
 
 
-  /**#@+
-  * @access private
-  * @var mixed
-  */
-  private $_dumpIndent;
-  private $_dumpWordWrap;
+  /** @var int */
+  private $_dumpIndent = 2;
+  /** @var int */
+  private $_dumpWordWrap = 40;
+  /** @var string|false */
   private $_containsGroupAnchor = false;
+  /** @var string|false */
   private $_containsGroupAlias = false;
-  private $path;
-  private $result;
+  /** @var array<int, int|string> */
+  private $path = array();
+  /** @var array<mixed> */
+  private $result = array();
+  /** @var string */
   private $LiteralPlaceHolder = '___YAML_Literal_Block___';
+  /** @var array<string, array<int, int|string>> */
   private $SavedGroups = array();
-  private $indent;
+  /** @var int */
+  private $expandedAliasNodes = 0;
+  /** @var int */
+  private $indent = 0;
   /**
    * Path modifier that should be applied after adding current element.
-   * @var array
+   * @var array<int, int|string>
    */
   private $delayedPath = array();
 
-  /**#@+
-  * @access public
-  * @var mixed
-  */
+  /**
+   * @access public
+   * @var mixed
+   */
   public $_nodeId;
 
 /**
  * Load a valid YAML string to Spyc.
  * @param string $input
- * @return array
+ * @return array<mixed>
  */
   public function load ($input) {
     return $this->_loadString($input);
@@ -92,7 +105,7 @@ class Spyc {
  /**
  * Load a valid YAML file to Spyc.
  * @param string $file
- * @return array
+ * @return array<mixed>
  */
   public function loadFile ($file) {
     return $this->_load($file);
@@ -110,7 +123,7 @@ class Spyc {
      *   print_r($array);
      *  </code>
      * @access public
-     * @return array
+     * @return array<mixed>
      * @param string $input Path of YAML file or string containing YAML
      */
   public static function YAMLLoad($input) {
@@ -134,7 +147,7 @@ class Spyc {
      *   print_r($array);
      *  </code>
      * @access public
-     * @return array
+     * @return array<mixed>
      * @param string $input String containing YAML
      */
   public static function YAMLLoadString($input) {
@@ -158,9 +171,9 @@ class Spyc {
      *
      * @access public
      * @return string
-     * @param array|\stdClass $array PHP array
-     * @param int $indent Pass in false to use the default, which is 2
-     * @param int $wordwrap Pass in 0 for no wordwrap, false for default (40)
+     * @param array<mixed>|object|scalar|null $array PHP array or value to dump
+     * @param int|false $indent Pass in false to use the default, which is 2
+     * @param int|false $wordwrap Pass in 0 for no wordwrap, false for default (40)
      * @param bool $no_opening_dashes Do not start YAML file with "---\n"
      */
   public static function YAMLDump($array, $indent = false, $wordwrap = false, $no_opening_dashes = false) {
@@ -185,9 +198,10 @@ class Spyc {
      *
      * @access public
      * @return string
-     * @param array $array PHP array
-     * @param int $indent Pass in false to use the default, which is 2
-     * @param int $wordwrap Pass in 0 for no wordwrap, false for default (40)
+     * @param array<mixed>|object|scalar|null $array PHP array or value to dump
+     * @param int|false $indent Pass in false to use the default, which is 2
+     * @param int|false $wordwrap Pass in 0 for no wordwrap, false for default (40)
+     * @param bool $no_opening_dashes Do not start YAML file with "---\n"
      */
   public function dump($array,$indent = false,$wordwrap = false, $no_opening_dashes = false) {
     // Dumps to some very clean YAML.  We'll have to add some more features
@@ -232,9 +246,13 @@ class Spyc {
      * Attempts to convert a key / value array item to YAML
      * @access private
      * @return string
-     * @param $key The name of the key
-     * @param $value The value of the item
-     * @param $indent The indent of the current node
+     * @param int|string $key The name of the key
+     * @param mixed $value The value of the item
+     * @param int $indent The indent of the current node
+     * @param int|string $previous_key
+     * @param int|string $first_key
+     * @param array<mixed>|null $source_array
+     * @param bool|null $is_sequence
      */
   private function _yamlize($key,$value,$indent, $previous_key = -1, $first_key = 0, $source_array = null, $is_sequence = null) {
     if(is_object($value)) $value = (array)$value;
@@ -250,7 +268,7 @@ class Spyc {
       $indent += $this->_dumpIndent;
       // Yamlize the array
       $string .= $this->_yamlizeArray($value,$indent);
-    } elseif (!is_array($value)) {
+    } else {
       // It doesn't have children.  Yip.
       $string = $this->_dumpNode($key, $value, $indent, $previous_key, $first_key, $source_array, $is_sequence);
     }
@@ -261,32 +279,32 @@ class Spyc {
      * Attempts to convert an array to YAML
      * @access private
      * @return string
-     * @param $array The array you want to convert
-     * @param $indent The indent of the current level
+     * @param array<mixed> $array The array you want to convert
+     * @param int $indent The indent of the current level
      */
   private function _yamlizeArray($array,$indent) {
-    if (is_array($array)) {
-      $string = '';
-      $previous_key = -1;
-      $is_sequence = self::isList($array);
-      foreach ($array as $key => $value) {
-        if (!isset($first_key)) $first_key = $key;
-        $string .= $this->_yamlize($key, $value, $indent, $previous_key, $first_key, $array, $is_sequence);
-        $previous_key = $key;
-      }
-      return $string;
-    } else {
-      return false;
+    $string = '';
+    $previous_key = -1;
+    $is_sequence = self::isList($array);
+    foreach ($array as $key => $value) {
+      if (!isset($first_key)) $first_key = $key;
+      $string .= $this->_yamlize($key, $value, $indent, $previous_key, $first_key, $array, $is_sequence);
+      $previous_key = $key;
     }
+    return $string;
   }
 
   /**
      * Returns YAML from a key and a value
      * @access private
      * @return string
-     * @param $key The name of the key
-     * @param $value The value of the item
-     * @param $indent The indent of the current node
+     * @param int|string $key The name of the key
+     * @param mixed $value The value of the item
+     * @param int $indent The indent of the current node
+     * @param int|string $previous_key
+     * @param int|string $first_key
+     * @param array<mixed>|null $source_array
+     * @param bool|null $is_sequence
      */
   private function _dumpNode($key, $value, $indent, $previous_key = -1, $first_key = 0, $source_array = null, $is_sequence = null) {
     // do some folding here, for blocks
@@ -302,10 +320,10 @@ class Spyc {
 
     if ($value === array()) $value = '[ ]';
     if ($value === "") $value = '""';
-    if (self::isTranslationWord($value)) {
+    if (is_string($value) && self::isTranslationWord($value)) {
       $value = $this->_doLiteralBlock($value, $indent);
     }
-    if (trim($value ?? '') != $value)
+    if (is_string($value) && trim($value) != $value)
        $value = $this->_doLiteralBlock($value,$indent);
 
     if (is_bool($value)) {
@@ -321,14 +339,15 @@ class Spyc {
     if (null === $is_sequence) {
       $is_sequence = is_array ($source_array) && self::isList($source_array);
     }
+    $formatted_value = is_scalar($value) ? (string) $value : '';
     if ($is_sequence) {
       // It's a sequence
-      $string = $spaces.'- '.$value."\n";
+      $string = $spaces.'- '.$formatted_value."\n";
     } else {
       // if ($first_key===0)  throw new \Exception('Keys are all screwy.  The first one was zero, now it\'s "'. $key .'"');
       // It's mapped
-      if (strpos($key, ":") !== false || strpos($key, "#") !== false) { $key = '"' . $key . '"'; }
-      $string = rtrim ($spaces.$key.': '.$value)."\n";
+      if (is_string($key) && (strpos($key, ":") !== false || strpos($key, "#") !== false)) { $key = '"' . $key . '"'; }
+      $string = rtrim ($spaces.$key.': '.$formatted_value)."\n";
     }
     return $string;
   }
@@ -340,10 +359,11 @@ class Spyc {
      * a list quadratic in its length.
      * @access private
      * @return bool
-     * @param $array The array to check
+     * @param array<mixed> $array The array to check
      */
   private static function isList($array) {
     if (function_exists('array_is_list')) {
+      // phpcs:ignore PHPCompatibility.FunctionUse.NewFunctions.array_is_listFound -- Guarded by function_exists().
       return array_is_list($array);
     }
     return array() === $array || array_keys($array) === range(0, count($array) - 1);
@@ -353,16 +373,16 @@ class Spyc {
      * Creates a literal block for dumping
      * @access private
      * @return string
-     * @param $value
-     * @param $indent int The value of the indent
+     * @param string $value
+     * @param int $indent The value of the indent
      */
   private function _doLiteralBlock($value,$indent) {
-    if ($value === "\n") return '\n';
+    if ($value === "\n") return '"\n"';
     if (strpos($value, "\n") === false && strpos($value, "'") === false) {
       return sprintf ("'%s'", $value);
     }
     if (strpos($value, "\n") === false && strpos($value, '"') === false) {
-      return sprintf ('"%s"', $value);
+      return sprintf ('"%s"', str_replace('\\', '\\\\', $value));
     }
     $exploded = explode("\n",$value);
     $newValue = '|';
@@ -370,11 +390,37 @@ class Spyc {
         $newValue = $exploded[0];
         unset($exploded[0]);
     }
+    // Strip only the common leading indentation across non-empty lines so
+    // relative indentation inside literal blocks is preserved.
+    $min_indent = null;
+    $first_indent = null;
+    foreach ($exploded as $line) {
+      if (trim($line) === '') {
+        continue;
+      }
+      $line_indent = strlen($line) - strlen(ltrim($line, " \t"));
+      if ($first_indent === null) {
+        $first_indent = $line_indent;
+      }
+      if ($min_indent === null || $line_indent < $min_indent) {
+        $min_indent = $line_indent;
+      }
+    }
+    $min_indent = $min_indent ?? 0;
+    // Without an explicit YAML indentation indicator (e.g. |2), a literal block
+    // whose first non-empty line is more indented than a later line is invalid
+    // YAML and causes loadWithSource() to strip into later lines' content.
+    if ($first_indent !== null && $first_indent > $min_indent) {
+      return '"' . strtr($value, array('\\' => '\\\\', '"' => '\\"', "\n" => '\\n')) . '"';
+    }
     $indent += $this->_dumpIndent;
     $spaces   = str_repeat(' ',$indent);
     foreach ($exploded as $line) {
-      $line = trim($line);
-      if (strpos($line, '"') === 0 && strrpos($line, '"') == (strlen($line)-1) || strpos($line, "'") === 0 && strrpos($line, "'") == (strlen($line)-1)) {
+      $line = rtrim($line);
+      if ($line !== '' && $min_indent > 0) {
+        $line = substr($line, $min_indent);
+      }
+      if (strlen($line) > 1 && (strpos($line, '"') === 0 && strrpos($line, '"') == (strlen($line)-1) || strpos($line, "'") === 0 && strrpos($line, "'") == (strlen($line)-1))) {
         $line = substr($line, 1, -1);
       }
       $newValue .= "\n" . $spaces . ($line);
@@ -385,8 +431,9 @@ class Spyc {
   /**
      * Folds a string of text, if necessary
      * @access private
-     * @return string
-     * @param $value The string you wish to fold
+     * @return mixed
+     * @param mixed $value The string you wish to fold
+     * @param int $indent The indent of the current node
      */
   private function _doFolding($value,$indent) {
     // Don't do anything if wordwrap is set to 0
@@ -398,7 +445,7 @@ class Spyc {
       $value   = ">\n".$indent.$wrapped;
     } else {
       if ($this->setting_dump_force_quotes && is_string ($value) && $value !== self::REMPTY)
-        $value = '"' . $value . '"';
+        $value = '"' . strtr($value, array('\\' => '\\\\', '"' => '\\"')) . '"';
       if (is_numeric($value) && is_string($value))
         $value = '"' . $value . '"';
     }
@@ -407,21 +454,37 @@ class Spyc {
     return $value;
   }
 
+  /**
+   * @param mixed $value
+   * @return bool
+   */
   private function isTrueWord($value) {
     $words = self::getTranslations(array('true', 'on', 'yes', 'y'));
     return in_array($value, $words, true);
   }
 
+  /**
+   * @param mixed $value
+   * @return bool
+   */
   private function isFalseWord($value) {
     $words = self::getTranslations(array('false', 'off', 'no', 'n'));
     return in_array($value, $words, true);
   }
 
+  /**
+   * @param mixed $value
+   * @return bool
+   */
   private function isNullWord($value) {
     $words = self::getTranslations(array('null', '~'));
     return in_array($value, $words, true);
   }
 
+  /**
+   * @param mixed $value
+   * @return bool
+   */
   private function isTranslationWord($value) {
     return (
       self::isTrueWord($value)  ||
@@ -435,7 +498,9 @@ class Spyc {
      * Reference: http://yaml.org/type/bool.html
      * TODO: Use only words from the YAML spec.
      * @access private
-     * @param $value The value to coerce
+     * @param string $value The value to coerce
+     * @param-out string|bool|null $value
+     * @return void
      */
   private function coerceValue(&$value) {
     if (self::isTrueWord($value)) {
@@ -450,7 +515,8 @@ class Spyc {
   /**
      * Given a set of words, perform the appropriate translations on them to
      * match the YAML 1.1 specification for type coercing.
-     * @param $words The words to translate
+     * @param array<int, string> $words The words to translate
+     * @return array<int, string>
      * @access private
      */
   private static function getTranslations(array $words) {
@@ -463,16 +529,28 @@ class Spyc {
 
 // LOADING FUNCTIONS
 
+  /**
+   * @param string $input
+   * @return array<mixed>
+   */
   private function _load($input) {
     $Source = $this->loadFromSource($input);
     return $this->loadWithSource($Source);
   }
 
+  /**
+   * @param string $input
+   * @return array<mixed>
+   */
   private function _loadString($input) {
     $Source = $this->loadFromString($input);
     return $this->loadWithSource($Source);
   }
 
+  /**
+   * @param array<int, string> $Source
+   * @return array<mixed>
+   */
   private function loadWithSource($Source) {
     if (empty ($Source)) return array();
     if ($this->setting_use_syck_is_possible && function_exists ('syck_load')) {
@@ -482,6 +560,11 @@ class Spyc {
 
     $this->path = array();
     $this->result = array();
+    $this->SavedGroups = array();
+    $this->delayedPath = array();
+    $this->_containsGroupAnchor = false;
+    $this->_containsGroupAlias = false;
+    $this->expandedAliasNodes = 0;
 
     $cnt = count($Source);
     for ($i = 0; $i < $cnt; $i++) {
@@ -494,21 +577,23 @@ class Spyc {
       if (self::isEmpty($line)) continue;
       $this->path = $tempPath;
 
+      $literalBlock = '';
       $literalBlockStyle = self::startsLiteralBlock($line);
       if ($literalBlockStyle) {
         $line = rtrim ($line, $literalBlockStyle . " \n");
-        $literalBlock = '';
         $line .= ' '.$this->LiteralPlaceHolder;
-        $literal_block_indent = strlen($Source[$i+1]) - strlen(ltrim($Source[$i+1]));
+        $literal_block_indent = isset($Source[$i+1])
+          ? strlen($Source[$i+1]) - strlen(ltrim($Source[$i+1]))
+          : 0;
         while (++$i < $cnt && $this->literalBlockContinues($Source[$i], $this->indent)) {
           $literalBlock = $this->addLiteralLine($literalBlock, $Source[$i], $literalBlockStyle, $literal_block_indent);
         }
         $i--;
       }
 
-      // Strip out comments
+      // Strip out comments (YAML requires whitespace before an inline '#').
       if (strpos ($line, '#')) {
-          $line = preg_replace('/\s*#([^"\']+)$/','',$line);
+          $line = preg_replace('/\s+#([^"\']+)$/','',$line) ?? $line;
       }
 
       while (++$i < $cnt && self::greedilyNeedNextLine($line)) {
@@ -532,13 +617,23 @@ class Spyc {
     return $this->result;
   }
 
+  /**
+   * @param string $input
+   * @return array<int, string>
+   */
   private function loadFromSource ($input) {
-    if (!empty($input) && strpos($input, "\n") === false && file_exists($input))
-      $input = file_get_contents($input);
+    if (!empty($input) && strpos($input, "\n") === false && file_exists($input)) {
+      $contents = file_get_contents($input);
+      $input = $contents !== false ? $contents : '';
+    }
 
     return $this->loadFromString($input);
   }
 
+  /**
+   * @param string $input
+   * @return array<int, string>
+   */
   private function loadFromString ($input) {
     $lines = explode("\n",$input);
     foreach ($lines as $k => $_) {
@@ -550,7 +645,7 @@ class Spyc {
   /**
      * Parses YAML code and returns an array for a node
      * @access private
-     * @return array
+     * @return array<mixed>
      * @param string $line A line from the YAML file
      */
   private function _parseLine($line) {
@@ -603,14 +698,13 @@ class Spyc {
     } while (0);
 
     if ($is_quoted) {
-      $value = str_replace('\n', "\n", $value);
       if ($first_character == "'")
         return strtr(substr ($value, 1, -1), array ('\'\'' => '\'', '\\\''=> '\''));
-      return strtr(substr ($value, 1, -1), array ('\\"' => '"', '\\\''=> '\''));
+      return strtr(substr ($value, 1, -1), array ('\\\\' => '\\', '\\n' => "\n", '\\"' => '"', '\\\'' => '\''));
     }
 
-    if (strpos($value, ' #') !== false && !$is_quoted)
-      $value = preg_replace('/\s+#(.+)$/','',$value);
+    if (strpos($value, ' #') !== false)
+      $value = preg_replace('/\s+#(.+)$/','',$value) ?? $value;
 
     if ($first_character == '[' && $last_character == ']') {
       // Take out strings sequences and mappings
@@ -673,7 +767,7 @@ class Spyc {
 
     if (is_numeric($value)) {
       if ($value === '0') return 0;
-      if (rtrim ($value, 0) === $value)
+      if (rtrim ($value, '0') === $value)
         $value = (float)$value;
       return $value;
     }
@@ -684,7 +778,8 @@ class Spyc {
   /**
      * Used in inlines to check for more inlines or quoted strings
      * @access private
-     * @return array
+     * @param string $inline
+     * @return array<int, string>
      */
   private function _inlineEscape($inline) {
     // There's gotta be a cleaner way to do this...
@@ -697,20 +792,35 @@ class Spyc {
     $saved_strings = array();
     $saved_empties = array();
 
+    // Pick a prefix absent from $inline so literal tokens (such as "YAMLString"
+    // or "YAMLEmpty") never collide with placeholders, using only [A-Za-z_] so
+    // trim(), explode(','), and the inline regexes leave placeholders intact.
+    $placeholder_prefix = 'YAMLPlaceholder_';
+    while (strpos($inline, $placeholder_prefix) !== false) {
+      $placeholder_prefix .= 'x';
+    }
+    $empty_placeholder = $placeholder_prefix . 'Empty_';
+    $string_placeholder_prefix = $placeholder_prefix . 'String';
+
     // Check for empty strings
     $regex = '/("")|(\'\')/';
     if (preg_match_all($regex,$inline,$strings)) {
       $saved_empties = $strings[0];
-      $inline  = preg_replace($regex,'YAMLEmpty',$inline);
+      $inline  = preg_replace($regex, $empty_placeholder, $inline) ?? $inline;
     }
     unset($regex);
 
     // Check for strings
     $regex = '/(?:(")|(?:\'))((?(1)[^"]+|[^\']+))(?(1)"|\')/';
-    if (preg_match_all($regex,$inline,$strings)) {
-      $saved_strings = $strings[0];
-      $inline  = preg_replace($regex,'YAMLString',$inline);
-    }
+    $inline = preg_replace_callback(
+      $regex,
+      static function ($matches) use (&$saved_strings, $string_placeholder_prefix) {
+        $placeholder = $string_placeholder_prefix . count($saved_strings) . '_';
+        $saved_strings[$placeholder] = $matches[0];
+        return $placeholder;
+      },
+      $inline
+    ) ?? $inline;
     unset($regex);
 
     // echo $inline;
@@ -721,13 +831,13 @@ class Spyc {
     // Check for sequences
     while (preg_match('/\[([^{}\[\]]+)\]/U',$inline,$matchseqs)) {
       $seqs[] = $matchseqs[0];
-      $inline = preg_replace('/\[([^{}\[\]]+)\]/U', ('YAMLSeq' . (count($seqs) - 1) . 's'), $inline, 1);
+      $inline = preg_replace('/\[([^{}\[\]]+)\]/U', ('YAMLSeq' . (count($seqs) - 1) . 's'), $inline, 1) ?? $inline;
     }
 
     // Check for mappings
     while (preg_match('/{([^\[\]{}]+)}/U',$inline,$matchmaps)) {
       $maps[] = $matchmaps[0];
-      $inline = preg_replace('/{([^\[\]{}]+)}/U', ('YAMLMap' . (count($maps) - 1) . 's'), $inline, 1);
+      $inline = preg_replace('/{([^\[\]{}]+)}/U', ('YAMLMap' . (count($maps) - 1) . 's'), $inline, 1) ?? $inline;
     }
 
     if ($i++ >= 10) break;
@@ -736,7 +846,7 @@ class Spyc {
 
     $explode = explode(',',$inline);
     $explode = array_map('trim', $explode);
-    $stringi = 0; $i = 0;
+    $i = 0;
 
     while (1) {
 
@@ -768,11 +878,8 @@ class Spyc {
     // Re-add the strings
     if (!empty($saved_strings)) {
       foreach ($explode as $key => $value) {
-        while (strpos($value,'YAMLString') !== false) {
-          $explode[$key] = preg_replace('/YAMLString/',$saved_strings[$stringi],$value, 1);
-          unset($saved_strings[$stringi]);
-          ++$stringi;
-          $value = $explode[$key];
+        if (strpos($value, $string_placeholder_prefix) !== false) {
+          $explode[$key] = strtr($value, $saved_strings);
         }
       }
     }
@@ -781,9 +888,8 @@ class Spyc {
     // Re-add the empties
     if (!empty($saved_empties)) {
       foreach ($explode as $key => $value) {
-        while (strpos($value,'YAMLEmpty') !== false) {
-          $explode[$key] = preg_replace('/YAMLEmpty/', '', $value, 1);
-          $value = $explode[$key];
+        if (strpos($value, $empty_placeholder) !== false) {
+          $explode[$key] = str_replace($empty_placeholder, '', $value);
         }
       }
     }
@@ -796,10 +902,10 @@ class Spyc {
       if (strpos($value,'YAMLMap') !== false) {
         $finished = false; break;
       }
-      if (strpos($value,'YAMLString') !== false) {
+      if (!empty($saved_strings) && strpos($value, $string_placeholder_prefix) !== false) {
         $finished = false; break;
       }
-      if (strpos($value,'YAMLEmpty') !== false) {
+      if (!empty($saved_empties) && strpos($value, $empty_placeholder) !== false) {
         $finished = false; break;
       }
     }
@@ -814,24 +920,79 @@ class Spyc {
     return $explode;
   }
 
+  /**
+   * @param string $line
+   * @param int $lineIndent
+   * @return bool
+   */
   private function literalBlockContinues ($line, $lineIndent) {
     if (!trim($line)) return true;
     if (strlen($line) - strlen(ltrim($line)) > $lineIndent) return true;
     return false;
   }
 
+  /**
+   * @param string $alias
+   * @return mixed
+   */
   private function referenceContentsByAlias ($alias) {
-    do {
-      if (!isset($this->SavedGroups[$alias])) { echo "Bad group name: $alias."; break; }
-      $groupPath = $this->SavedGroups[$alias];
-      $value = $this->result;
-      foreach ($groupPath as $k) {
-        $value = $value[$k];
+    if (!isset($this->SavedGroups[$alias])) {
+      throw new \Exception("Bad group name: $alias.");
+    }
+    $groupPath = $this->SavedGroups[$alias];
+    $value = $this->result;
+    foreach ($groupPath as $k) {
+      if (!is_array($value) || !array_key_exists($k, $value)) {
+        throw new \Exception("Bad group name: $alias.");
       }
-    } while (false);
+      $value = $value[$k];
+    }
+
+    $remaining = self::MAX_ALIAS_EXPANSION_NODES - $this->expandedAliasNodes;
+    $this->expandedAliasNodes += self::countNodesUpTo($value, $remaining);
+    if ($this->expandedAliasNodes > self::MAX_ALIAS_EXPANSION_NODES) {
+      throw new \Exception('YAML alias expansion limit exceeded.');
+    }
+
     return $value;
   }
 
+  /**
+   * Iteratively counts nodes in a value, stopping once $limit is exceeded.
+   *
+   * Using an explicit stack with an early exit avoids both call-stack overflow
+   * on deeply nested structures and traversing huge copy-on-write alias trees.
+   *
+   * @param mixed $value
+   * @param int $limit
+   * @return int
+   */
+  private static function countNodesUpTo($value, $limit) {
+    $count = 1;
+    if (!is_array($value) || $count > $limit) {
+      return $count;
+    }
+    $stack = array($value);
+    while (!empty($stack)) {
+      $current = array_pop($stack);
+      foreach ($current as $item) {
+        ++$count;
+        if ($count > $limit) {
+          return $count;
+        }
+        if (is_array($item)) {
+          $stack[] = $item;
+        }
+      }
+    }
+    return $count;
+  }
+
+  /**
+   * @param array<mixed> $array
+   * @param int $indent
+   * @return bool
+   */
   private function addArrayInline ($array, $indent) {
       $CommonGroupPath = $this->path;
       if (empty ($array)) return false;
@@ -843,12 +1004,25 @@ class Spyc {
       return true;
   }
 
+  /**
+   * @param array<mixed> $incoming_data
+   * @param int $incoming_indent
+   * @return void
+   */
   private function addArray ($incoming_data, $incoming_indent) {
 
    // print_r ($incoming_data);
 
-    if (count ($incoming_data) > 1)
-      return $this->addArrayInline ($incoming_data, $incoming_indent);
+    if (empty ($incoming_data)) {
+      $this->_containsGroupAlias = false;
+      $this->_containsGroupAnchor = false;
+      return;
+    }
+
+    if (count ($incoming_data) > 1) {
+      $this->addArrayInline ($incoming_data, $incoming_indent);
+      return;
+    }
 
     $key = key ($incoming_data);
     $value = isset($incoming_data[$key]) ? $incoming_data[$key] : null;
@@ -868,14 +1042,16 @@ class Spyc {
 
     $history = array();
     // Unfolding inner array tree.
-    $history[] = $_arr = $this->result;
+    $_arr = $this->result;
     foreach ($this->path as $k) {
-      $history[] = $_arr = $_arr[$k];
+      $history[] = is_array($_arr) ? $_arr : array();
+      $_arr = is_array($_arr) && array_key_exists($k, $_arr) ? $_arr[$k] : null;
     }
 
     if ($this->_containsGroupAlias) {
-      $value = $this->referenceContentsByAlias($this->_containsGroupAlias);
+      $alias = $this->_containsGroupAlias;
       $this->_containsGroupAlias = false;
+      $value = $this->referenceContentsByAlias($alias);
     }
 
 
@@ -883,7 +1059,9 @@ class Spyc {
     if (is_string($key) && $key == '<<') {
       if (!is_array ($_arr)) { $_arr = array (); }
 
-      $_arr = array_merge ($_arr, $value);
+      if (is_array ($value)) {
+        $_arr = array_merge ($_arr, $value);
+      }
     } else if ($key || $key === '' || $key === '0') {
       if (!is_array ($_arr))
         $_arr = array ($key=>$value);
@@ -896,12 +1074,11 @@ class Spyc {
 
     $reverse_path = array_reverse($this->path);
     $reverse_history = array_reverse ($history);
-    $reverse_history[0] = $_arr;
-    $cnt = count($reverse_history) - 1;
-    for ($i = 0; $i < $cnt; $i++) {
-      $reverse_history[$i+1][$reverse_path[$i]] = $reverse_history[$i];
+    foreach ($reverse_history as $i => $parent) {
+      $parent[$reverse_path[$i]] = $_arr;
+      $_arr = $parent;
     }
-    $this->result = $reverse_history[$cnt];
+    $this->result = $_arr;
 
     $this->path[$incoming_indent] = $key;
 
@@ -909,7 +1086,7 @@ class Spyc {
       $this->SavedGroups[$this->_containsGroupAnchor] = $this->path;
       if (is_array ($value)) {
         $k = key ($value);
-        if (!is_int ($k)) {
+        if (is_string ($k)) {
           $this->SavedGroups[$this->_containsGroupAnchor][$incoming_indent + 2] = $k;
         }
       }
@@ -918,6 +1095,10 @@ class Spyc {
 
   }
 
+  /**
+   * @param string $line
+   * @return string|false
+   */
   private static function startsLiteralBlock ($line) {
     $lastChar = substr (trim($line), -1);
     if ($lastChar != '>' && $lastChar != '|') return false;
@@ -927,6 +1108,10 @@ class Spyc {
     return $lastChar;
   }
 
+  /**
+   * @param string $line
+   * @return bool
+   */
   private static function greedilyNeedNextLine($line) {
     $line = trim ($line);
     if (!strlen($line)) return false;
@@ -936,6 +1121,13 @@ class Spyc {
     return false;
   }
 
+  /**
+   * @param string $literalBlock
+   * @param string $line
+   * @param string $literalBlockStyle
+   * @param int $indent
+   * @return string
+   */
   private function addLiteralLine ($literalBlock, $line, $literalBlockStyle, $indent = -1) {
     $line = self::stripIndent($line, $indent);
     if ($literalBlockStyle !== '|') {
@@ -955,21 +1147,35 @@ class Spyc {
     return $literalBlock . $line;
   }
 
-   function revertLiteralPlaceHolder ($lineArray, $literalBlock) {
+  /**
+   * @param array<mixed> $lineArray
+   * @param string $literalBlock
+   * @return array<mixed>
+   */
+  public function revertLiteralPlaceHolder ($lineArray, $literalBlock) {
      foreach ($lineArray as $k => $_) {
       if (is_array($_))
         $lineArray[$k] = $this->revertLiteralPlaceHolder ($_, $literalBlock);
-      else if (substr($_, -1 * strlen ($this->LiteralPlaceHolder)) == $this->LiteralPlaceHolder)
+      else if (is_string($_) && substr($_, -1 * strlen ($this->LiteralPlaceHolder)) === $this->LiteralPlaceHolder)
 	       $lineArray[$k] = rtrim ($literalBlock, " \r\n");
      }
      return $lineArray;
    }
 
+  /**
+   * @param string $line
+   * @param int $indent
+   * @return string
+   */
   private static function stripIndent ($line, $indent = -1) {
     if ($indent == -1) $indent = strlen($line) - strlen(ltrim($line));
     return substr ($line, $indent);
   }
 
+  /**
+   * @param int $indent
+   * @return array<int, int|string>
+   */
   private function getParentPathByIndent ($indent) {
     if ($indent == 0) return array();
     $linePath = $this->path;
@@ -981,20 +1187,10 @@ class Spyc {
   }
 
 
-  private function clearBiggerPathValues ($indent) {
-
-
-    if ($indent == 0) $this->path = array();
-    if (empty ($this->path)) return true;
-
-    foreach ($this->path as $k => $_) {
-      if ($k > $indent) unset ($this->path[$k]);
-    }
-
-    return true;
-  }
-
-
+  /**
+   * @param string $line
+   * @return bool
+   */
   private static function isComment ($line) {
     if (!$line) return false;
     if ($line[0] == '#') return true;
@@ -1002,13 +1198,21 @@ class Spyc {
     return false;
   }
 
+  /**
+   * @param string $line
+   * @return bool
+   */
   private static function isEmpty ($line) {
     return (trim ($line) === '');
   }
 
 
+  /**
+   * @param mixed $line
+   * @return bool
+   */
   private function isArrayElement ($line) {
-    if (!$line || !is_scalar($line)) return false;
+    if (!$line || !is_string($line)) return false;
     if (substr($line, 0, 2) != '- ') return false;
     if (strlen ($line) > 3)
       if (substr($line,0,3) == '---') return false;
@@ -1016,17 +1220,11 @@ class Spyc {
     return true;
   }
 
-  private function isHashElement ($line) {
-    return strpos($line, ':');
-  }
 
-  private function isLiteral ($line) {
-    if ($this->isArrayElement($line)) return false;
-    if ($this->isHashElement($line)) return false;
-    return true;
-  }
-
-
+  /**
+   * @param string $value
+   * @return string
+   */
   private static function unquote ($value) {
     if (!$value) return $value;
     if (!is_string($value)) return $value;
@@ -1035,18 +1233,30 @@ class Spyc {
     return $value;
   }
 
+  /**
+   * @param string $line
+   * @return bool
+   */
   private function startsMappedSequence ($line) {
     return (substr($line, 0, 2) == '- ' && substr ($line, -1, 1) == ':');
   }
 
+  /**
+   * @param string $line
+   * @return array<mixed>
+   */
   private function returnMappedSequence ($line) {
     $array = array();
     $key         = self::unquote(trim(substr($line,1,-1)));
     $array[$key] = array();
-    $this->delayedPath = array(strpos ($line, $key) + $this->indent => $key);
+    $this->delayedPath = array((int) strpos ($line, $key) + $this->indent => $key);
     return array($array);
   }
 
+  /**
+   * @param string $value
+   * @return void
+   */
   private function checkKeysInValue($value) {
     if (strchr('[{"\'', $value[0]) === false) {
       if (strchr($value, ': ') !== false) {
@@ -1055,26 +1265,48 @@ class Spyc {
     }
   }
 
+  /**
+   * @param string $line
+   * @return array<int|string, string>
+   */
   private function returnMappedValue ($line) {
     $this->checkKeysInValue($line);
     $array = array();
     $key         = self::unquote (trim(substr($line,0,-1)));
+    if ($key === '0') $key = '__!YAMLZero';
     $array[$key] = '';
     return $array;
   }
 
+  /**
+   * @param string $line
+   * @return bool
+   */
   private function startsMappedValue ($line) {
     return (substr ($line, -1, 1) == ':');
   }
 
+  /**
+   * @param string $line
+   * @return bool
+   */
   private function isPlainArray ($line) {
     return ($line[0] == '[' && substr ($line, -1, 1) == ']');
   }
 
+  /**
+   * @param string $line
+   * @return array<mixed>
+   */
   private function returnPlainArray ($line) {
-    return $this->_toType($line);
+    $result = $this->_toType($line);
+    return is_array($result) ? $result : array();
   }
 
+  /**
+   * @param string $line
+   * @return array<mixed>
+   */
   private function returnKeyValuePair ($line) {
     $array = array();
     $key = '';
@@ -1105,10 +1337,10 @@ class Spyc {
         }
       }
       // Set the type of the value.  Int, string, etc
-      if ( ! is_array( $value ) ) {
+      if ( is_string( $value ) ) {
         $value = $this->_toType($value);
-        if ($key === '0') $key = '__!YAMLZero';
       }
+      if ($key === '0') $key = '__!YAMLZero';
       $array[$key] = $value;
     } else {
       $array = array ($line);
@@ -1118,12 +1350,16 @@ class Spyc {
   }
 
 
+  /**
+   * @param string $line
+   * @return array<mixed>
+   */
   private function returnArrayElement ($line) {
      if (strlen($line) <= 1) return array(array()); // Weird %)
      $array = array();
      $value   = trim(substr($line,1));
      $value   = $this->_toType($value);
-     if ($this->isArrayElement($value)) {
+     if (is_string($value) && $this->isArrayElement($value)) {
        $value = $this->returnArrayElement($value);
      }
      $array[] = $value;
@@ -1131,24 +1367,40 @@ class Spyc {
   }
 
 
+  /**
+   * @param string $line
+   * @return string|false
+   */
   private function nodeContainsGroup ($line) {
-    $symbolsForReference = 'A-z0-9_\-';
+    // Exclude flow delimiters ('[' and ']') that the old 'A-z' range accidentally
+    // included, while preserving other valid YAML anchor characters it accepted.
+    $symbolsForReference = 'A-Za-z0-9_\-\^`\\\\';
     if (strpos($line, '&') === false && strpos($line, '*') === false) return false; // Please die fast ;-)
     if ($line[0] == '&' && preg_match('/^(&['.$symbolsForReference.']+)/', $line, $matches)) return $matches[1];
     if ($line[0] == '*' && preg_match('/^(\*['.$symbolsForReference.']+)/', $line, $matches)) return $matches[1];
-    if (preg_match('/(&['.$symbolsForReference.']+)$/', $line, $matches)) return $matches[1];
-    if (preg_match('/(\*['.$symbolsForReference.']+$)/', $line, $matches)) return $matches[1];
+    if (preg_match('/\s(&['.$symbolsForReference.']+)$/', $line, $matches)) return $matches[1];
+    if (preg_match('/\s(\*['.$symbolsForReference.']+)$/', $line, $matches)) return $matches[1];
     if (preg_match ('#^\s*<<\s*:\s*(\*[^\s]+).*$#', $line, $matches)) return $matches[1];
     return false;
 
   }
 
+  /**
+   * @param string $line
+   * @param string $group
+   * @return void
+   */
   private function addGroup ($line, $group) {
     if ($group[0] == '&') $this->_containsGroupAnchor = substr ($group, 1);
     if ($group[0] == '*') $this->_containsGroupAlias = substr ($group, 1);
     //print_r ($this->path);
   }
 
+  /**
+   * @param string $line
+   * @param string $group
+   * @return string
+   */
   private function stripGroup ($line, $group) {
     $line = trim(str_replace($group, '', $line));
     return $line;

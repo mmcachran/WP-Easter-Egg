@@ -43,11 +43,8 @@ jobs:
           node-version: '18'
           cache: 'npm'
 
-      - name: Initialize npm project
-        run: npm init -y
-
-      - name: Install Jest dependencies
-        run: npm install --save-dev jest jest-environment-jsdom
+      - name: Install Node dependencies
+        run: npm ci
 
       - name: Run Jest tests
         run: npx jest --coverage
@@ -65,12 +62,13 @@ jobs:
           node-version: '18'
           cache: 'npm'
 
-      - name: Install Cypress
-        run: npm install --save-dev cypress
+      - name: Install Node dependencies
+        run: npm ci
 
       - name: Run Cypress tests
         uses: cypress-io/github-action@v6
         with:
+          install: false
           start: php -S localhost:8080
           wait-on: 'http://localhost:8080'
           wait-on-timeout: 60
