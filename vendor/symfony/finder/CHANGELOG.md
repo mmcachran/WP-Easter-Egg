@@ -1,27 +1,6 @@
 CHANGELOG
 =========
 
-8.1
----
-
- * Add `Finder::useUnixPaths()` to force forward slashes as the directory separator in returned paths
-
-6.4
----
-
- * Add early directory pruning to `Finder::filter()`
-
-6.2
----
-
- * Add `Finder::sortByExtension()` and `Finder::sortBySize()`
- * Add `Finder::sortByCaseInsensitiveName()` to sort by name with case insensitive sorting methods
-
-6.0
----
-
- * Remove `Comparator::setTarget()` and `Comparator::setOperator()`
-
 5.4.0
 -----
 

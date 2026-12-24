@@ -29,7 +29,7 @@ vendor/bin/phpunit --coverage-html build/coverage
 
 ```bash
 # Install dependencies
-npm install --save-dev jest jest-environment-jsdom
+npm ci
 
 # Run all tests
 npx jest
@@ -42,7 +42,7 @@ npx jest --coverage
 
 ```bash
 # Install dependencies
-npm install --save-dev cypress
+npm ci
 
 # Open Cypress test runner
 npx cypress open

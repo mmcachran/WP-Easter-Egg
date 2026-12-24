@@ -16,27 +16,28 @@
         }
     ],
     "require": {
-        "php": "^8.4"
+        "php": "^7.1 || ^8.0"
     },
     "require-dev": {
         "ext-phar":                  "*",
         "ext-pdo":                   "*",
-        "doctrine/coding-standard":  "^14",
-        "phpbench/phpbench":         "^1.7",
-        "phpstan/phpstan":           "^2.3",
-        "phpstan/phpstan-phpunit":   "^2.1",
-        "phpunit/phpunit":           "^13.4.6"
+        "doctrine/coding-standard":  "^9 || ^11",
+        "phpbench/phpbench":         "^0.16 || ^1",
+        "phpstan/phpstan":           "^1.4",
+        "phpstan/phpstan-phpunit":   "^1",
+        "phpunit/phpunit":           "^7.5 || ^8.5 || ^9.5",
+        "vimeo/psalm": "^4.30 || ^5.4"
     },
     "autoload": {
         "psr-4": {
-            "Doctrine\\Instantiator\\": "src/"
+            "Doctrine\\Instantiator\\": "src/Doctrine/Instantiator/"
         }
     },
     "autoload-dev": {
-        "psr-4": {
-            "DoctrineTest\\InstantiatorPerformance\\": "tests/InstantiatorPerformance",
-            "DoctrineTest\\InstantiatorTest\\": "tests/InstantiatorTest",
-            "DoctrineTest\\InstantiatorTestAsset\\": "tests/InstantiatorTestAsset"
+        "psr-0": {
+            "DoctrineTest\\InstantiatorPerformance\\": "tests",
+            "DoctrineTest\\InstantiatorTest\\": "tests",
+            "DoctrineTest\\InstantiatorTestAsset\\": "tests"
         }
     },
     "config": {
